@@ -1,3 +1,12 @@
+# Unreleased
+
+# 3.2.0
+
+- Drupal 11.4.4 -> 11.5.0 for new deployments (still PHP 8.3 and MySQL 8.0; 11.5 is the required stepping stone to Drupal 12). On an existing stack the Drupal codebase lives on EFS and is your Composer project, so the new AMI doesn't replace it: update core yourself with `composer require drupal/core-recommended:11.5.0 --update-with-all-dependencies` and then `drush updatedb -y && drush cache:rebuild`.
+- oe-patterns-cdk-common 4.5.2 -> 4.7.0: Aurora MySQL `8.0.mysql_aurora.3.04.2` -> `8.0.mysql_aurora.3.10.6` (LTS). Aurora MySQL 3.04 is past end of standard support, and AWS force-upgrades clusters still running it. The stack update upgrades the cluster in place; the database is offline for a few minutes, so run it in a maintenance window.
+- devenv 2.8.3 -> 2.8.7
+- Versioned AMI parameter bumped `AsgAmiIdv312` -> `AsgAmiIdv320`.
+
 # 3.1.2
 
 - Fixed fresh installs always failing Drupal's installer with "The Settings file is not writable", even though `settings.local.php` already provides working DB credentials. Drupal's installer only skips its own `settings.php`-writable check once `$install_state['settings_verified']` is true, which requires (among other things) `$settings['config_sync_directory']` to point at a directory that exists on disk -- this pattern never set or created one, so that condition could never be satisfied. Combined with the 3.1.0 `settings.php` `root:www-data 440` lock, the installer's writability check always failed and blocked every fresh install. `app_launch_config_user_data.sh` now creates `/mnt/efs/config/sync` (outside the docroot, persisted on EFS) on every boot, and `settings.local.php` sets `$settings['config_sync_directory']` to it.

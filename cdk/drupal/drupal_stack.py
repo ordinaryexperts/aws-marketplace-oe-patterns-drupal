@@ -32,8 +32,8 @@ else:
         template_version = "CICD"
 
 # Updated each release in Phase 3 (dev AMI) and Phase 6 prereqs (prod AMI).
-AMI_ID = "ami-06639fe0e662bfa34"  # ordinary-experts-patterns-drupal-3.1.2-20260730-0814 (prod AMI for Marketplace submission -- content identical to the dev AMI, rebuilt only because Marketplace rejects reusing an AMI ID across versions)
-NEXT_RELEASE_PREFIX = "v312"
+AMI_ID = "ami-0f9272d9ed12a9663"  # ordinary-experts-patterns-drupal-3.2.0-20261214-1025
+NEXT_RELEASE_PREFIX = "v320"
 
 
 class DrupalStack(Stack):
