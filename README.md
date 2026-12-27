@@ -6,8 +6,8 @@ Drupal on AWS by FOSSonCloud is an open-source AWS CloudFormation template + cus
 
 ## Stack components
 
-* Apache 2.4 + PHP 8.3 (Ubuntu 24.04)
-* Drupal 11.4.4 (composer-installed, baked into the AMI)
+* Apache 2.4 + PHP 8.4 (Debian 13)
+* Drupal 11.5.1 (composer-installed, baked into the AMI)
 * Drush 13 (bundled in the AMI for admin work)
 * Aurora MySQL 8.0 (multi-AZ)
 * ElastiCache Memcached

@@ -4,11 +4,11 @@ with open("README.md") as fp:
     long_description = fp.read()
 
 CDK_VERSION="2.225.0"
-OE_PATTERNS_CDK_COMMON_VERSION="4.7.0"
+OE_PATTERNS_CDK_COMMON_VERSION="4.11.0"
 
 setuptools.setup(
     name="drupal",
-    version="3.1.1",
+    version="3.3.0",
 
     description="AWS Marketplace Pattern for Drupal on AWS by FOSSonCloud.",
     long_description=long_description,

@@ -151,8 +151,14 @@ SETTINGS_LOCAL_EOF
 chown www-data:www-data /mnt/efs/drupal/sites/default/settings.local.php
 chmod 444 /mnt/efs/drupal/sites/default/settings.local.php
 
-# Pattern runtime config (read by settings.local.php)
+# Pattern runtime config (read by settings.local.php, i.e. by PHP running as
+# www-data under Apache mod_php, and by root's connect-to-db). secret.json (DB
+# credentials) and salt.txt (Drupal hash_salt) are secrets: the directory is
+# root:www-data 750 and those two files root:www-data 640, so neither "other"
+# nor www-data (which only needs to read them) can read or change them.
 mkdir -p /opt/oe/patterns/drupal
+chown root:www-data /opt/oe/patterns/drupal
+chmod 750 /opt/oe/patterns/drupal
 
 SECRET_ARN="${DbSecretArn}"
 echo "$SECRET_ARN" > /opt/oe/patterns/drupal/secret-arn.txt
@@ -160,22 +166,33 @@ echo "$SECRET_ARN" > /opt/oe/patterns/drupal/secret-arn.txt
 SECRET_NAME=$(aws secretsmanager list-secrets --query "SecretList[?ARN=='$SECRET_ARN'].Name" --output text)
 echo "$SECRET_NAME" > /opt/oe/patterns/drupal/secret-name.txt
 
+OLD_UMASK=$(umask)
+umask 077
+install -m 0640 -o root -g www-data /dev/null /opt/oe/patterns/drupal/secret.json
 aws ssm get-parameter \
     --name "/aws/reference/secretsmanager/$SECRET_NAME" \
     --with-decryption \
     --query Parameter.Value \
 | jq -r . > /opt/oe/patterns/drupal/secret.json
+umask "$OLD_UMASK"
 
 # database
 jq -n --arg host "${DbCluster.Endpoint.Address}" --arg port "${DbCluster.Endpoint.Port}" \
    '{host: $host, port: $port}' > /opt/oe/patterns/drupal/db.json
 
-# memcached (always provisioned)
-jq -n --arg host "${ElastiCacheCluster.ConfigurationEndpoint.Address}" --arg port "${ElastiCacheCluster.ConfigurationEndpoint.Port}" \
+# memcached (always provisioned). The configuration endpoint is looked up at
+# boot (MEMCACHED_HOST / MEMCACHED_PORT): see the stack, which replaces the
+# placeholder below with oe-patterns-cdk-common's wait_for_endpoint_user_data().
+# MEMCACHED_ENDPOINT_WAIT
+jq -n --arg host "$MEMCACHED_HOST" --arg port "$MEMCACHED_PORT" \
    '{host: $host, port: $port}' > /opt/oe/patterns/drupal/elasticache.json
 
 # salt + hostname (resolved at synth time, written directly)
+OLD_UMASK=$(umask)
+umask 077
+install -m 0640 -o root -g www-data /dev/null /opt/oe/patterns/drupal/salt.txt
 echo "${DrupalSalt}" > /opt/oe/patterns/drupal/salt.txt
+umask "$OLD_UMASK"
 echo "${Hostname}" > /opt/oe/patterns/drupal/hostname.txt
 
 # db connect helper
@@ -185,13 +202,23 @@ host=$(jq -r '.host' /opt/oe/patterns/drupal/db.json)
 port=$(jq -r '.port' /opt/oe/patterns/drupal/db.json)
 username=$(jq -r '.username' /opt/oe/patterns/drupal/secret.json)
 password=$(jq -r '.password' /opt/oe/patterns/drupal/secret.json)
-mysql -u "$username" -P "$port" -h "$host" --password="$password"
+# Pass the credentials in a private option file, not on the command line,
+# where any local user could read the password with ps. mktemp creates it 0600.
+cnf=$(mktemp)
+trap 'rm -f "$cnf"' EXIT
+# ssl-ca: Debian's mysql client (MariaDB 11.8) verifies the server certificate by
+# default, so give it the RDS CA bundle Drupal's PDO connection uses too.
+printf '[client]\nuser=%s\npassword="%s"\nhost=%s\nport=%s\nssl-ca=/opt/aws/rds/global-bundle.pem\n' "$username" "$password" "$host" "$port" > "$cnf"
+# --defaults-extra-file must be mysql's first option; no exec, so the trap runs
+mysql --defaults-extra-file="$cnf"
 CONNECT_EOF
 chmod 755 /usr/local/bin/connect-to-db
 
-# permissions
-chown -R www-data:www-data /opt/oe/patterns/drupal
-chmod 600 /opt/oe/patterns/drupal/secret.json
+# permissions (also corrects any file already present with other owners or
+# modes; up to 3.2.0 these were www-data-owned and salt.txt world-readable)
+chown -R root:www-data /opt/oe/patterns/drupal
+chmod 750 /opt/oe/patterns/drupal
+chmod 640 /opt/oe/patterns/drupal/secret.json /opt/oe/patterns/drupal/salt.txt
 
 # self-signed Apache cert (real cert is on the ALB)
 openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
