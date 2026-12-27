@@ -81,3 +81,35 @@ def test_connect_to_db_keeps_password_off_command_line():
     assert "--password" not in user_data
     assert 'mysql --defaults-extra-file=\\"$cnf\\"' in user_data
     assert "ssl-ca=/opt/aws/rds/global-bundle.pem" in user_data
+
+
+def _hash_salt_secret(t):
+    secrets = [
+        s for s in t.find_resources("AWS::SecretsManager::Secret").values()
+        if s["Properties"].get("GenerateSecretString", {}).get("GenerateStringKey") == "hash_salt"
+    ]
+    assert len(secrets) == 1
+    return secrets[0]
+
+
+def test_hash_salt_is_a_random_secret_not_derived_from_the_stack_id():
+    t = synth()
+    gen = _hash_salt_secret(t)["Properties"]["GenerateSecretString"]
+    assert gen["PasswordLength"] >= 64
+    user_data = _launch_template_user_data(t)
+    assert "DrupalSalt" not in user_data
+    assert "AWS::StackId" not in user_data
+
+
+def test_instance_role_can_read_the_hash_salt_secret():
+    t = synth()
+    policies = json.dumps(_instance_role(t)["Properties"]["Policies"])
+    assert "HashSaltSecret" in policies
+
+
+def test_user_data_reads_hash_salt_from_the_secret_and_fails_without_it():
+    user_data = _launch_template_user_data(synth())
+    assert "HashSaltSecretArn" in user_data or "HashSaltSecret" in user_data
+    assert "jq -j .hash_salt > /opt/oe/patterns/drupal/salt.txt" in user_data
+    assert "[ ! -s /opt/oe/patterns/drupal/salt.txt ]" in user_data
+    assert "cfn-signal --exit-code 1" in user_data

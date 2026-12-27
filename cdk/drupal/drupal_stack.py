@@ -20,6 +20,7 @@ from oe_patterns_cdk_common.db_secret import DbSecret
 from oe_patterns_cdk_common.dns import Dns
 from oe_patterns_cdk_common.efs import Efs
 from oe_patterns_cdk_common.elasticache_cluster import ElasticacheMemcached
+from oe_patterns_cdk_common.secret import Secret
 from oe_patterns_cdk_common.util import Util
 from oe_patterns_cdk_common.vpc import Vpc
 
@@ -72,6 +73,17 @@ class DrupalStack(Stack):
         db_secret = DbSecret(self, "DbSecret")
         db = AuroraMysql(self, "Db", db_secret=db_secret, vpc=vpc, database_name="drupal")
 
+        # Drupal's hash_salt: random, generated once per stack and kept in
+        # Secrets Manager so it survives instance replacement. (Up to 3.3.0 it
+        # was base64 of the stack ARN, which anyone who knows the ARN can derive.)
+        hash_salt_secret = Secret(
+            self,
+            "HashSalt",
+            generate_string_key="hash_salt",
+            password_length=64,
+            secret_string_template="{}",
+        )
+
         # Memcached: always provisioned. Default 2 nodes because cdk-common's
         # ElasticacheMemcached hard-codes az_mode="cross-az" which AWS rejects
         # with num_cache_nodes=1.
@@ -117,12 +129,12 @@ class DrupalStack(Stack):
             # +5 min for the Memcached endpoint wait (timeout 300 s).
             create_and_update_timeout_minutes=30,
             additional_iam_role_policies=[memcached.describe_policy()],
-            secret_arns=[db_secret.secret_arn()],
+            secret_arns=[db_secret.secret_arn(), hash_salt_secret.secret_arn()],
             use_graviton=False,
             user_data_contents=app_launch_config_user_data,
             user_data_variables={
                 "DbSecretArn": db_secret.secret_arn(),
-                "DrupalSalt": Fn.base64(Aws.STACK_ID),
+                "HashSaltSecretArn": hash_salt_secret.secret_arn(),
                 "Hostname": dns.hostname(),
             },
             vpc=vpc
@@ -205,6 +217,7 @@ class DrupalStack(Stack):
         parameter_groups += alb.metadata_parameter_group()
         parameter_groups += dns.metadata_parameter_group()
         parameter_groups += db_secret.metadata_parameter_group()
+        parameter_groups += hash_salt_secret.metadata_parameter_group()
         parameter_groups += db.metadata_parameter_group()
         parameter_groups += memcached.metadata_parameter_group()
         parameter_groups += asg.metadata_parameter_group()
@@ -220,6 +233,7 @@ class DrupalStack(Stack):
                     **alb.metadata_parameter_labels(),
                     **dns.metadata_parameter_labels(),
                     **db_secret.metadata_parameter_labels(),
+                    **hash_salt_secret.metadata_parameter_labels(),
                     **db.metadata_parameter_labels(),
                     **memcached.metadata_parameter_labels(),
                     **asg.metadata_parameter_labels(),

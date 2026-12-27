@@ -1,5 +1,7 @@
 # Unreleased
 
+- Drupal's `hash_salt` is now a random 64-character value generated once per stack and stored in Secrets Manager (`<stack name>/hashsalt/secret`, or your own secret via the new optional `HashSaltArn` parameter). Up to 3.3.0 it was derived from the stack ID, which anyone who knows the stack ARN could reproduce. The salt signs one-time login links, password-reset links and form tokens and is part of session security, so the stack update that introduces it logs every user out once and invalidates any outstanding one-time or password-reset links. The salt then stays the same across instance replacements and later updates.
+
 # 3.3.0
 
 - Move the AMI from Ubuntu 24.04 / PHP 8.3 to Debian 13 (trixie) / PHP 8.4. Debian ships security fixes for its whole package set for free (Ubuntu LTS gates many of them behind Ubuntu Pro). Updating the stack replaces the instances with Debian ones; the Drupal codebase, `sites/default/files` (EFS) and the database are kept.

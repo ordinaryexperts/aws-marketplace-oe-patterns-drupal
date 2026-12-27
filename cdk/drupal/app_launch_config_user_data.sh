@@ -187,12 +187,24 @@ jq -n --arg host "${DbCluster.Endpoint.Address}" --arg port "${DbCluster.Endpoin
 jq -n --arg host "$MEMCACHED_HOST" --arg port "$MEMCACHED_PORT" \
    '{host: $host, port: $port}' > /opt/oe/patterns/drupal/elasticache.json
 
-# salt + hostname (resolved at synth time, written directly)
+# hash_salt: a random value generated once per stack in Secrets Manager, so
+# every instance (and every replacement) uses the same salt. Without it Drupal
+# cannot start, so fail the boot rather than serve a broken site.
+HASH_SALT_SECRET_ARN="${HashSaltSecretArn}"
+HASH_SALT_SECRET_NAME=$(aws secretsmanager list-secrets --query "SecretList[?ARN=='$HASH_SALT_SECRET_ARN'].Name" --output text)
 OLD_UMASK=$(umask)
 umask 077
 install -m 0640 -o root -g www-data /dev/null /opt/oe/patterns/drupal/salt.txt
-echo "${DrupalSalt}" > /opt/oe/patterns/drupal/salt.txt
+aws ssm get-parameter \
+    --name "/aws/reference/secretsmanager/$HASH_SALT_SECRET_NAME" \
+    --with-decryption \
+    --query Parameter.Value \
+| jq -j .hash_salt > /opt/oe/patterns/drupal/salt.txt
 umask "$OLD_UMASK"
+if [ ! -s /opt/oe/patterns/drupal/salt.txt ] || [ "$(cat /opt/oe/patterns/drupal/salt.txt)" = "null" ]; then
+  cfn-signal --exit-code 1 --stack ${AWS::StackName} --resource Asg --region ${AWS::Region}
+  exit 1
+fi
 echo "${Hostname}" > /opt/oe/patterns/drupal/hostname.txt
 
 # db connect helper
