@@ -1,7 +1,20 @@
 # Unreleased
 
+# 3.3.0
+
+- Move the AMI from Ubuntu 24.04 / PHP 8.3 to Debian 13 (trixie) / PHP 8.4. Debian ships security fixes for its whole package set for free (Ubuntu LTS gates many of them behind Ubuntu Pro). Updating the stack replaces the instances with Debian ones; the Drupal codebase, `sites/default/files` (EFS) and the database are kept.
+  - Drupal 11 supports PHP 8.4, but contributed or custom modules and themes that don't may break. Check them (for example with the Upgrade Status module) before updating the stack.
+  - The SSH user for the EC2 key pair is now `admin` (was `ubuntu`). Session Manager access is unchanged.
+  - The `mysql` command-line client (used by `connect-to-db` and `drush sql:cli`) is now Debian's MariaDB client; `connect-to-db` now verifies the Aurora TLS certificate against the RDS CA bundle.
+  - The unused `php-fpm` and the PHP build tools (`php-dev`, `php-pear`) are no longer installed.
+- Drupal 11.5.0 -> 11.5.1 for new deployments. 11.5.1 is a security release (SA-CORE-2026-020, critical, information disclosure). On an existing stack the Drupal codebase lives on EFS and is your Composer project, so the new AMI doesn't replace it: update core yourself. On an instance (Session Manager), in `/var/www/app/drupal`, run `sudo -u www-data env COMPOSER_HOME=/tmp/composer-www COMPOSER_PROCESS_TIMEOUT=0 composer require drupal/core-recommended:11.5.1 --update-with-all-dependencies`, then `sudo -u www-data ./vendor/bin/drush updatedb -y` and `sudo -u www-data ./vendor/bin/drush cache:rebuild`. Take a backup first. `COMPOSER_PROCESS_TIMEOUT=0` matters: extracting Drupal core onto EFS takes several minutes, longer than Composer's default 300-second limit, and a timed-out update leaves the site without its `core` directory until you rerun the command (this also applies to the 3.2.0 instructions).
+- New deployments' `composer.json` sets Composer's `process-timeout` to 0 for the same reason.
 - Tightened permissions on the pattern's runtime config in `/opt/oe/patterns/drupal/`. `secret.json` (database username/password) and `salt.txt` (Drupal `hash_salt`) are now created `root:www-data 0640` under `umask 077` (previously the directory and its files were `www-data:www-data`, `salt.txt` was world-readable `0644`, and `secret.json` was world-readable for a moment before its `chmod 600`). The directory is now `root:www-data 0750`, so no file in it is readable by other users; Drupal (PHP running as `www-data` under Apache) can still read them and root's `connect-to-db` is unchanged. Updating the stack replaces the instances, and the new ones get these permissions. Run `drush` as `www-data` or root, as before.
 - `connect-to-db` no longer passes the database password to `mysql` on the command line (`--password=...`), where any local user could read it with `ps`; it now writes the credentials to a private (`0600`) temporary option file, passes it with `--defaults-extra-file` and deletes it when `mysql` exits.
+- The Memcached endpoint is now looked up when the instance boots instead of being written into the launch template, where it could be empty if CloudFormation created the template before the cluster had an endpoint. The ASG creation timeout is now 30 minutes (was 25) to allow for the wait.
+- oe-patterns-cdk-common 4.7.0 -> 4.11.0. The ASG's system log group (boot and OS logs) now keeps events for 90 days instead of 2 years; on stack update CloudWatch deletes the older events. The application log group still keeps 2 years.
+- aws-marketplace-utilities provisioning scripts 1.10.3 -> 1.14.0 (Debian 13 scripts).
+- Versioned AMI parameter bumped `AsgAmiIdv320` -> `AsgAmiIdv330`.
 
 # 3.2.0
 
