@@ -151,8 +151,14 @@ SETTINGS_LOCAL_EOF
 chown www-data:www-data /mnt/efs/drupal/sites/default/settings.local.php
 chmod 444 /mnt/efs/drupal/sites/default/settings.local.php
 
-# Pattern runtime config (read by settings.local.php)
+# Pattern runtime config (read by settings.local.php, i.e. by PHP running as
+# www-data under Apache mod_php, and by root's connect-to-db). secret.json (DB
+# credentials) and salt.txt (Drupal hash_salt) are secrets: the directory is
+# root:www-data 750 and those two files root:www-data 640, so neither "other"
+# nor www-data (which only needs to read them) can read or change them.
 mkdir -p /opt/oe/patterns/drupal
+chown root:www-data /opt/oe/patterns/drupal
+chmod 750 /opt/oe/patterns/drupal
 
 SECRET_ARN="${DbSecretArn}"
 echo "$SECRET_ARN" > /opt/oe/patterns/drupal/secret-arn.txt
@@ -160,11 +166,15 @@ echo "$SECRET_ARN" > /opt/oe/patterns/drupal/secret-arn.txt
 SECRET_NAME=$(aws secretsmanager list-secrets --query "SecretList[?ARN=='$SECRET_ARN'].Name" --output text)
 echo "$SECRET_NAME" > /opt/oe/patterns/drupal/secret-name.txt
 
+OLD_UMASK=$(umask)
+umask 077
+install -m 0640 -o root -g www-data /dev/null /opt/oe/patterns/drupal/secret.json
 aws ssm get-parameter \
     --name "/aws/reference/secretsmanager/$SECRET_NAME" \
     --with-decryption \
     --query Parameter.Value \
 | jq -r . > /opt/oe/patterns/drupal/secret.json
+umask "$OLD_UMASK"
 
 # database
 jq -n --arg host "${DbCluster.Endpoint.Address}" --arg port "${DbCluster.Endpoint.Port}" \
@@ -175,7 +185,11 @@ jq -n --arg host "${ElastiCacheCluster.ConfigurationEndpoint.Address}" --arg por
    '{host: $host, port: $port}' > /opt/oe/patterns/drupal/elasticache.json
 
 # salt + hostname (resolved at synth time, written directly)
+OLD_UMASK=$(umask)
+umask 077
+install -m 0640 -o root -g www-data /dev/null /opt/oe/patterns/drupal/salt.txt
 echo "${DrupalSalt}" > /opt/oe/patterns/drupal/salt.txt
+umask "$OLD_UMASK"
 echo "${Hostname}" > /opt/oe/patterns/drupal/hostname.txt
 
 # db connect helper
@@ -189,9 +203,11 @@ mysql -u "$username" -P "$port" -h "$host" --password="$password"
 CONNECT_EOF
 chmod 755 /usr/local/bin/connect-to-db
 
-# permissions
-chown -R www-data:www-data /opt/oe/patterns/drupal
-chmod 600 /opt/oe/patterns/drupal/secret.json
+# permissions (also corrects any file already present with other owners or
+# modes; up to 3.2.0 these were www-data-owned and salt.txt world-readable)
+chown -R root:www-data /opt/oe/patterns/drupal
+chmod 750 /opt/oe/patterns/drupal
+chmod 640 /opt/oe/patterns/drupal/secret.json /opt/oe/patterns/drupal/salt.txt
 
 # self-signed Apache cert (real cert is on the ALB)
 openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
