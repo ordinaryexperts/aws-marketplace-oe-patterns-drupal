@@ -199,7 +199,13 @@ host=$(jq -r '.host' /opt/oe/patterns/drupal/db.json)
 port=$(jq -r '.port' /opt/oe/patterns/drupal/db.json)
 username=$(jq -r '.username' /opt/oe/patterns/drupal/secret.json)
 password=$(jq -r '.password' /opt/oe/patterns/drupal/secret.json)
-mysql -u "$username" -P "$port" -h "$host" --password="$password"
+# Pass the credentials in a private option file, not on the command line,
+# where any local user could read the password with ps. mktemp creates it 0600.
+cnf=$(mktemp)
+trap 'rm -f "$cnf"' EXIT
+printf '[client]\nuser=%s\npassword="%s"\nhost=%s\nport=%s\n' "$username" "$password" "$host" "$port" > "$cnf"
+# --defaults-extra-file must be mysql's first option; no exec, so the trap runs
+mysql --defaults-extra-file="$cnf"
 CONNECT_EOF
 chmod 755 /usr/local/bin/connect-to-db
 

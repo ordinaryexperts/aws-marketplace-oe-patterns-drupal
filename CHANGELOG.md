@@ -1,6 +1,7 @@
 # Unreleased
 
 - Tightened permissions on the pattern's runtime config in `/opt/oe/patterns/drupal/`. `secret.json` (database username/password) and `salt.txt` (Drupal `hash_salt`) are now created `root:www-data 0640` under `umask 077` (previously the directory and its files were `www-data:www-data`, `salt.txt` was world-readable `0644`, and `secret.json` was world-readable for a moment before its `chmod 600`). The directory is now `root:www-data 0750`, so no file in it is readable by other users; Drupal (PHP running as `www-data` under Apache) can still read them and root's `connect-to-db` is unchanged. Updating the stack replaces the instances, and the new ones get these permissions. Run `drush` as `www-data` or root, as before.
+- `connect-to-db` no longer passes the database password to `mysql` on the command line (`--password=...`), where any local user could read it with `ps`; it now writes the credentials to a private (`0600`) temporary option file, passes it with `--defaults-extra-file` and deletes it when `mysql` exits.
 
 # 3.2.0
 
