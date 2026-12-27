@@ -180,8 +180,11 @@ umask "$OLD_UMASK"
 jq -n --arg host "${DbCluster.Endpoint.Address}" --arg port "${DbCluster.Endpoint.Port}" \
    '{host: $host, port: $port}' > /opt/oe/patterns/drupal/db.json
 
-# memcached (always provisioned)
-jq -n --arg host "${ElastiCacheCluster.ConfigurationEndpoint.Address}" --arg port "${ElastiCacheCluster.ConfigurationEndpoint.Port}" \
+# memcached (always provisioned). The configuration endpoint is looked up at
+# boot (MEMCACHED_HOST / MEMCACHED_PORT): see the stack, which replaces the
+# placeholder below with oe-patterns-cdk-common's wait_for_endpoint_user_data().
+# MEMCACHED_ENDPOINT_WAIT
+jq -n --arg host "$MEMCACHED_HOST" --arg port "$MEMCACHED_PORT" \
    '{host: $host, port: $port}' > /opt/oe/patterns/drupal/elasticache.json
 
 # salt + hostname (resolved at synth time, written directly)
@@ -203,7 +206,9 @@ password=$(jq -r '.password' /opt/oe/patterns/drupal/secret.json)
 # where any local user could read the password with ps. mktemp creates it 0600.
 cnf=$(mktemp)
 trap 'rm -f "$cnf"' EXIT
-printf '[client]\nuser=%s\npassword="%s"\nhost=%s\nport=%s\n' "$username" "$password" "$host" "$port" > "$cnf"
+# ssl-ca: Debian's mysql client (MariaDB 11.8) verifies the server certificate by
+# default, so give it the RDS CA bundle Drupal's PDO connection uses too.
+printf '[client]\nuser=%s\npassword="%s"\nhost=%s\nport=%s\nssl-ca=/opt/aws/rds/global-bundle.pem\n' "$username" "$password" "$host" "$port" > "$cnf"
 # --defaults-extra-file must be mysql's first option; no exec, so the trap runs
 mysql --defaults-extra-file="$cnf"
 CONNECT_EOF

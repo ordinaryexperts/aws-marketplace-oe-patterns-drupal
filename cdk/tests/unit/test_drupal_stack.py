@@ -1,0 +1,83 @@
+import json
+
+import aws_cdk as core
+import aws_cdk.assertions as assertions
+
+from drupal.drupal_stack import DrupalStack
+
+
+def synth():
+    app = core.App()
+    stack = DrupalStack(app, "drupal")
+    return assertions.Template.from_stack(stack)
+
+
+def _launch_template_user_data(t):
+    lts = t.find_resources("AWS::EC2::LaunchTemplate")
+    assert len(lts) == 1
+    user_data = next(iter(lts.values()))["Properties"]["LaunchTemplateData"]["UserData"]
+    return json.dumps(user_data)
+
+
+def _instance_role(t):
+    roles = [
+        r for r in t.find_resources("AWS::IAM::Role").values()
+        if "ec2.amazonaws.com" in json.dumps(r["Properties"]["AssumeRolePolicyDocument"])
+    ]
+    assert len(roles) == 1
+    return roles[0]
+
+
+def test_user_data_does_not_use_memcached_endpoint_getatt():
+    # CloudFormation can create the launch template before the cluster has an
+    # endpoint; ConfigurationEndpoint.* then resolves to "". Looked up at boot.
+    user_data = _launch_template_user_data(synth())
+    assert "${ElastiCacheCluster.ConfigurationEndpoint" not in user_data
+    assert '"Fn::GetAtt": ["ElastiCacheCluster"' not in user_data
+
+
+def test_user_data_uses_cdk_common_memcached_wait():
+    user_data = _launch_template_user_data(synth())
+    assert "# MEMCACHED_ENDPOINT_WAIT" not in user_data
+    assert "describe-cache-clusters" in user_data
+    assert "export MEMCACHED_HOST MEMCACHED_PORT" in user_data
+    # the wait must come before elasticache.json is written from its variables
+    assert user_data.index("export MEMCACHED_HOST MEMCACHED_PORT") < user_data.index("> /opt/oe/patterns/drupal/elasticache.json")
+
+
+def test_instance_role_can_describe_its_memcached_cluster():
+    role = _instance_role(synth())
+    statements = [
+        s
+        for p in role["Properties"]["Policies"]
+        for s in p["PolicyDocument"]["Statement"]
+        if "elasticache:DescribeCacheClusters" in (s["Action"] if isinstance(s["Action"], list) else [s["Action"]])
+    ]
+    assert len(statements) == 1
+    assert statements[0]["Effect"] == "Allow"
+    assert '{"Ref": "ElastiCacheCluster"}' in json.dumps(statements[0]["Resource"])
+
+
+def test_asg_creation_policy_covers_efs_copy_and_memcached_wait():
+    asg = synth().find_resources("AWS::AutoScaling::AutoScalingGroup")["Asg"]
+    assert asg["CreationPolicy"]["ResourceSignal"]["Timeout"] == "PT30M"
+
+
+def test_ami_parameter_is_versioned_for_3_3_0():
+    params = synth().to_json()["Parameters"]
+    assert "AsgAmiIdv330" in params
+    assert "AsgAmiIdv320" not in params
+
+
+def test_secret_files_are_not_world_readable():
+    user_data = _launch_template_user_data(synth())
+    assert "chmod 640 /opt/oe/patterns/drupal/secret.json /opt/oe/patterns/drupal/salt.txt" in user_data
+    assert "chmod 750 /opt/oe/patterns/drupal" in user_data
+    assert "chown -R root:www-data /opt/oe/patterns/drupal" in user_data
+
+
+def test_connect_to_db_keeps_password_off_command_line():
+    user_data = _launch_template_user_data(synth())
+    assert "--password" not in user_data
+    assert 'mysql --defaults-extra-file=\\"$cnf\\"' in user_data
+    assert "ssl-ca=/opt/aws/rds/global-bundle.pem" in user_data
