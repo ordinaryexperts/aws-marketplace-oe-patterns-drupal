@@ -199,6 +199,7 @@ aws ssm get-parameter \
     --name "/aws/reference/secretsmanager/$HASH_SALT_SECRET_NAME" \
     --with-decryption \
     --query Parameter.Value \
+    --output text \
 | jq -j .hash_salt > /opt/oe/patterns/drupal/salt.txt
 umask "$OLD_UMASK"
 if [ ! -s /opt/oe/patterns/drupal/salt.txt ] || [ "$(cat /opt/oe/patterns/drupal/salt.txt)" = "null" ]; then
