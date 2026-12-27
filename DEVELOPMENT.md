@@ -37,14 +37,14 @@ make build           # builds the devenv Docker image
 
 The full workflow lives in [`aws-marketplace-utilities/UPGRADE.md`](https://github.com/ordinaryexperts/utilities/UPGRADE.md). Drupal-specific notes:
 
-- Drupal codebase is **baked into the AMI** at `/root/drupal` (composer install during packer). Bumping `DRUPAL_VERSION` in `packer/ubuntu_2404_appinstall.sh` and rebuilding the AMI is what ships a new Drupal version.
+- Drupal codebase is **baked into the AMI** at `/root/drupal` (composer install during packer). Bumping `DRUPAL_VERSION` in `packer/debian_13_appinstall.sh` and rebuilding the AMI is what ships a new Drupal version.
 - `user_data` writes `sites/default/settings.local.php` on each instance boot (NOT `settings.php` — pre-populating `$databases` in `settings.php` breaks `Drupal\Core\Site\SettingsEditor::rewrite()` during install). The pattern integration code lives in `cdk/drupal/app_launch_config_user_data.sh`.
 - The PDO MYSQL_ATTR_SSL_CA index in `settings.local.php` is hardcoded to `1009` (the integer value of the constant) — Drupal core's settings parser can't navigate constant expressions as array indices.
 - Marketplace listing uses `marketplace_config.yaml` + the Catalog API. The legacy `plf_config.yaml` flow has been removed.
 
 ## Files updated each release
 
-1. `packer/ubuntu_2404_appinstall.sh` — `DRUPAL_VERSION` (and `SCRIPT_VERSION` on devenv major bumps)
+1. `packer/debian_13_appinstall.sh` — `DRUPAL_VERSION` (and `SCRIPT_VERSION` on devenv major bumps)
 2. `cdk/drupal/drupal_stack.py` — `AMI_ID` constant + comment
 3. `Makefile` `deploy` target — only if you change the AMI parameter name (e.g. `AsgAmiIdv300` → `AsgAmiIdv310` for next release)
 4. `cdk/setup.py` — when bumping `aws-cdk-lib` or `oe-patterns-cdk-common`

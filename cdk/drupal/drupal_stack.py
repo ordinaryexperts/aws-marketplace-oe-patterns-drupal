@@ -33,7 +33,7 @@ else:
 
 # Updated each release in Phase 3 (dev AMI) and Phase 6 prereqs (prod AMI).
 AMI_ID = "ami-0fadec8c2149c78ce"  # ordinary-experts-patterns-drupal-3.2.0-20261214-0301 (dev AMI)
-NEXT_RELEASE_PREFIX = "v320"
+NEXT_RELEASE_PREFIX = "v330"
 
 
 class DrupalStack(Stack):
@@ -96,6 +96,14 @@ class DrupalStack(Stack):
         # ASG
         with open("drupal/app_launch_config_user_data.sh") as f:
             app_launch_config_user_data = f.read()
+        # Look the Memcached configuration endpoint up at boot: a Fn::GetAtt on
+        # ConfigurationEndpoint can resolve to "" when CloudFormation creates
+        # the launch template before the cluster has an endpoint.
+        memcached_wait_placeholder = "# MEMCACHED_ENDPOINT_WAIT\n"
+        assert memcached_wait_placeholder in app_launch_config_user_data
+        app_launch_config_user_data = app_launch_config_user_data.replace(
+            memcached_wait_placeholder, memcached.wait_for_endpoint_user_data()
+        )
         asg = Asg(
             self,
             "Asg",
@@ -106,7 +114,9 @@ class DrupalStack(Stack):
             # which alone takes ~12-13 min over NFS, leaving too little
             # margin for the rest of user_data (secrets fetch, cert gen,
             # apache start, cfn-signal) to finish before the ASG times out.
-            create_and_update_timeout_minutes=25,
+            # +5 min for the Memcached endpoint wait (timeout 300 s).
+            create_and_update_timeout_minutes=30,
+            additional_iam_role_policies=[memcached.describe_policy()],
             secret_arns=[db_secret.secret_arn()],
             use_graviton=False,
             user_data_contents=app_launch_config_user_data,

@@ -5,12 +5,13 @@
 # broken AMI.
 set -eux
 
-SCRIPT_VERSION=1.10.3
-SCRIPT_PREINSTALL=ubuntu_2204_2404_preinstall.sh
-SCRIPT_POSTINSTALL=ubuntu_2204_2404_postinstall.sh
+# aws-marketplace-utilities release with the shared pre/postinstall scripts
+SCRIPT_VERSION=1.14.0
+SCRIPT_PREINSTALL=debian_13_preinstall.sh
+SCRIPT_POSTINSTALL=debian_13_postinstall.sh
 
 # preinstall steps (no CodeDeploy agent — Drupal 3.0.0 baked-into-AMI doesn't use CodePipeline)
-curl -O "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_PREINSTALL"
+curl -fO "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_PREINSTALL"
 chmod +x $SCRIPT_PREINSTALL
 ./$SCRIPT_PREINSTALL --install-efs-utils
 rm $SCRIPT_PREINSTALL
@@ -21,26 +22,29 @@ rm $SCRIPT_PREINSTALL
 #  * Codebase baked into /root/drupal; user_data copies to EFS on first boot.
 #
 
-DRUPAL_VERSION=11.5.0
-PHP_VERSION=8.3
+DRUPAL_VERSION=11.5.1
+# Debian 13's PHP (8.4); Drupal 11.2+ supports PHP 8.3, 8.4 and 8.5
+PHP_VERSION=8.4
 
 export DEBIAN_FRONTEND=noninteractive
 export COMPOSER_ALLOW_SUPERUSER=1
 
-# install Apache + PHP 8.3 + extensions Drupal needs
+# install Apache + mod_php + the PHP extensions Drupal needs.
+# mariadb-client provides the `mysql` client for connect-to-db and drush sql:*
+# (Debian has no Oracle MySQL client package).
 apt-get update
+apt-get install -y apache2
+# mod_php needs the prefork MPM; Debian's apache2 enables mpm_event by default
+a2dismod mpm_event
+a2enmod mpm_prefork
 apt-get install -y \
-    apache2 \
     libapache2-mod-php${PHP_VERSION} \
-    mysql-client-8.0 \
-    mysql-client-core-8.0 \
+    mariadb-client \
     nfs-common \
     php${PHP_VERSION} \
     php${PHP_VERSION}-apcu \
     php${PHP_VERSION}-cli \
     php${PHP_VERSION}-curl \
-    php${PHP_VERSION}-dev \
-    php${PHP_VERSION}-fpm \
     php${PHP_VERSION}-gd \
     php${PHP_VERSION}-intl \
     php${PHP_VERSION}-mbstring \
@@ -50,9 +54,9 @@ apt-get install -y \
     php${PHP_VERSION}-uploadprogress \
     php${PHP_VERSION}-xml \
     php${PHP_VERSION}-zip \
-    php-pear \
-    unzip \
-    zlib1g-dev
+    unzip
+# fail the build if Debian's PHP is not the version configured above
+test "$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')" = "$PHP_VERSION"
 
 # install composer
 EXPECTED_CHECKSUM=$(curl -sS https://composer.github.io/installer.sig)
@@ -234,7 +238,7 @@ curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem \
     -o /opt/aws/rds/global-bundle.pem
 
 # postinstall steps (AMI hardening, cleanup)
-curl -O "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_POSTINSTALL"
+curl -fO "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_POSTINSTALL"
 chmod +x $SCRIPT_POSTINSTALL
 ./$SCRIPT_POSTINSTALL
 rm $SCRIPT_POSTINSTALL
