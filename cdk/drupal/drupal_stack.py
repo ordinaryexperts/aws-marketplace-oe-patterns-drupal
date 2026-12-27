@@ -32,7 +32,7 @@ else:
         template_version = "CICD"
 
 # Updated each release in Phase 3 (dev AMI) and Phase 6 prereqs (prod AMI).
-AMI_ID = "ami-07601352601daaa78"  # ordinary-experts-patterns-drupal-3.3.0-20261227-0643 (prod AMI)
+AMI_ID = "ami-0fadec8c2149c78ce"  # ordinary-experts-patterns-drupal-3.2.0-20261214-0301 (dev AMI)
 NEXT_RELEASE_PREFIX = "v330"
 
 
