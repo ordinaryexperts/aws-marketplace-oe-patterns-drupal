@@ -1,5 +1,7 @@
 # Unreleased
 
+- Tightened permissions on the pattern's runtime config in `/opt/oe/patterns/drupal/`. `secret.json` (database username/password) and `salt.txt` (Drupal `hash_salt`) are now created `root:www-data 0640` under `umask 077` (previously the directory and its files were `www-data:www-data`, `salt.txt` was world-readable `0644`, and `secret.json` was world-readable for a moment before its `chmod 600`). The directory is now `root:www-data 0750`, so no file in it is readable by other users; Drupal (PHP running as `www-data` under Apache) can still read them and root's `connect-to-db` is unchanged. Updating the stack replaces the instances, and the new ones get these permissions. Run `drush` as `www-data` or root, as before.
+
 # 3.2.0
 
 - Drupal 11.4.4 -> 11.5.0 for new deployments (still PHP 8.3 and MySQL 8.0; 11.5 is the required stepping stone to Drupal 12). On an existing stack the Drupal codebase lives on EFS and is your Composer project, so the new AMI doesn't replace it: update core yourself with `composer require drupal/core-recommended:11.5.0 --update-with-all-dependencies` and then `drush updatedb -y && drush cache:rebuild`.
