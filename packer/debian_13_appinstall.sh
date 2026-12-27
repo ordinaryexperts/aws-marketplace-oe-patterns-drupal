@@ -97,6 +97,7 @@ cat <<COMPOSERJSON > composer.json
     "minimum-stability": "stable",
     "prefer-stable": true,
     "config": {
+        "process-timeout": 0,
         "sort-packages": true,
         "allow-plugins": {
             "composer/installers": true,
@@ -129,6 +130,9 @@ cat <<COMPOSERJSON > composer.json
 }
 COMPOSERJSON
 
+# process-timeout 0 (above): on an instance the codebase lives on EFS, where
+# extracting drupal/core (~10k files) takes ~7 minutes, past Composer's default
+# 300 s process timeout; the timed-out update leaves core/ deleted.
 composer install --no-interaction --no-progress --prefer-dist
 
 # settings.php is the vanilla scaffolded default + an explicit include of
