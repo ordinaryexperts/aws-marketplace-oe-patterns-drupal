@@ -1,5 +1,6 @@
 # Unreleased
 
+- Integration test `test_https_accessible` now checks `/user/login` (200, Drupal markup) instead of the front page, which is `/admin/welcome` (403 for anonymous users) on a fresh Drupal 11.5 install. Test-only change.
 - Drupal's `hash_salt` is now a random 64-character value generated once per stack and stored in Secrets Manager (`<stack name>/hashsalt/secret`, or your own secret via the new optional `HashSaltArn` parameter). Up to 3.3.0 it was derived from the stack ID, which anyone who knows the stack ARN could reproduce. The salt signs one-time login links, password-reset links and form tokens and is part of session security, so the stack update that introduces it logs every user out once and invalidates any outstanding one-time or password-reset links. The salt then stays the same across instance replacements and later updates.
 
 # 3.3.0
