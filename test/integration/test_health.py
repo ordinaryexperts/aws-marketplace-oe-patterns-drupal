@@ -11,11 +11,23 @@ class TestDrupalHealth:
     """Infrastructure and basic application health."""
 
     def test_https_accessible(self, base_url):
-        response = requests.get(base_url, timeout=30, allow_redirects=True)
+        """HTTPS serves Drupal itself.
+
+        The front page is not usable for this: a freshly installed Drupal 11.5
+        site's default front page is /admin/welcome, which returns 403 to
+        anonymous users. /user/login is reachable anonymously, so check it
+        returns 200 with Drupal markup (not an ALB or web server page).
+        """
+        url = f"{base_url}/user/login"
+        response = requests.get(url, timeout=30, allow_redirects=True)
         assert response.status_code == 200, \
-            f"Failed to reach {base_url}: status {response.status_code}"
+            f"Failed to reach {url}: status {response.status_code}"
         assert response.url.startswith("https://"), \
             "Site should redirect to HTTPS"
+        assert "drupal" in response.headers.get("X-Generator", "").lower() \
+            or "data-drupal-selector" in response.text \
+            or "drupalSettings" in response.text, \
+            "Response does not look like a Drupal page"
 
     def test_serves_html(self, base_url):
         response = requests.get(base_url, timeout=30, allow_redirects=True)
