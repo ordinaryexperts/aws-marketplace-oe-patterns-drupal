@@ -1,7 +1,9 @@
-# Unreleased
+# 3.4.0
 
+- Drupal's `hash_salt` is now a random 64-character value generated once per stack and stored in Secrets Manager (`<stack name>/hashsalt/secret`, or your own secret via the new optional `HashSaltArn` parameter: a JSON secret with a `hash_salt` key). Up to 3.3.0 it was derived from the stack ID, which anyone who knows the stack ARN could reproduce. The salt signs one-time login links, password-reset links and form tokens, so the stack update that introduces it invalidates any one-time login or password-reset links sent before the update, and a form left open in a browser during the update has to be reloaded before it can be submitted. Users who are logged in stay logged in. The salt then stays the same across instance replacements and later updates.
 - Integration test `test_https_accessible` now checks `/user/login` (200, Drupal markup) instead of the front page, which is `/admin/welcome` (403 for anonymous users) on a fresh Drupal 11.5 install. Test-only change.
-- Drupal's `hash_salt` is now a random 64-character value generated once per stack and stored in Secrets Manager (`<stack name>/hashsalt/secret`, or your own secret via the new optional `HashSaltArn` parameter). Up to 3.3.0 it was derived from the stack ID, which anyone who knows the stack ARN could reproduce. The salt signs one-time login links, password-reset links and form tokens and is part of session security, so the stack update that introduces it logs every user out once and invalidates any outstanding one-time or password-reset links. The salt then stays the same across instance replacements and later updates.
+- aws-marketplace-utilities provisioning scripts 1.14.0 -> 1.15.0.
+- Versioned AMI parameter bumped `AsgAmiIdv330` -> `AsgAmiIdv340`.
 
 # 3.3.0
 
