@@ -34,7 +34,7 @@ else:
 
 # Updated each release in Phase 3 (dev AMI) and Phase 6 prereqs (prod AMI).
 AMI_ID = "ami-07554941a9a940b52"  # ordinary-experts-patterns-drupal-3.3.0-20261227-0551 (dev AMI)
-NEXT_RELEASE_PREFIX = "v330"
+NEXT_RELEASE_PREFIX = "v340"
 
 
 class DrupalStack(Stack):

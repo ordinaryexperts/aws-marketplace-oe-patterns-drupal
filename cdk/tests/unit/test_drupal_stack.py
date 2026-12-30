@@ -65,9 +65,9 @@ def test_asg_creation_policy_covers_efs_copy_and_memcached_wait():
     assert asg["CreationPolicy"]["ResourceSignal"]["Timeout"] == "PT30M"
 
 
-def test_ami_parameter_is_versioned_for_3_3_0():
+def test_ami_parameter_is_versioned_for_3_4_0():
     params = synth().to_json()["Parameters"]
-    assert "AsgAmiIdv330" in params
+    assert "AsgAmiIdv340" in params
     assert "AsgAmiIdv320" not in params
 
 
