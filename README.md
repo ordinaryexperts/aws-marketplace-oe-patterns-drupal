@@ -4,6 +4,10 @@ A FOSSonCloud AWS Marketplace Product
 
 Drupal on AWS by FOSSonCloud is an open-source AWS CloudFormation template + custom AMI that deploys a production-ready Drupal 11 site on AWS, using AWS and Drupal best practices.
 
+## Deploy with an AI agent
+
+AI coding agents (Claude Code, Codex, Kiro, Cursor and others) can deploy this stack for you. Point your agent at the [deploy guide](https://fossoncloud.com/deploy/drupal/) ([Markdown](https://fossoncloud.com/deploy/drupal/index.md)), or install the [FOSSonCloud agent skill](https://github.com/ordinaryexperts/fossoncloud-agent-skills) and ask: "Install Drupal on AWS". The only step you do yourself is subscribing on AWS Marketplace.
+
 ## Stack components
 
 * Apache 2.4 + PHP 8.4 (Debian 13)
