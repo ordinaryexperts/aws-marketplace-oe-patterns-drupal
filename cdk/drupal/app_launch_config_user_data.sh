@@ -1,5 +1,15 @@
 #!/bin/bash
 
+# fail MSG: signal CloudFormation FAILURE and stop instead of running a broken instance
+fail() { echo "ERROR: $1"; cfn-signal --exit-code 1 --stack ${AWS::StackName} --resource Asg --region ${AWS::Region}; exit 1; }
+# need_keys FILE KEY...: fail unless the JSON in FILE has a value for each KEY (a failed
+# fetch leaves FILE empty, and jq -r turns a missing key into "null")
+need_keys() {
+    local f=$1; shift
+    jq -e '. as $o | all($ARGS.positional[]; (($o[.] // "") | tostring) != "")' "$f" --args "$@" >/dev/null \
+        || fail "$f has no value for one of: $*"
+}
+
 # CloudWatch agent
 cat <<EOF > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
 {
@@ -59,27 +69,25 @@ systemctl start amazon-cloudwatch-agent
 mkdir -p /mnt/efs
 echo "${AppEfs}:/ /mnt/efs efs _netdev 0 0" >> /etc/fstab
 mount -a
+# retry for up to 5 minutes: a new mount target's DNS name can lag its creation
+for i in $(seq 30); do mountpoint -q /mnt/efs && break; sleep 10; mount /mnt/efs; done
+# else the codebase and files would be on the root volume, unshared, lost with the instance
+mountpoint -q /mnt/efs || fail "EFS ${AppEfs} is not mounted on /mnt/efs"
 
-# First-boot Drupal copy: AMI ships /root/drupal; copy into EFS only on first boot.
-#
-# A tar-pipe (tar -cf - -C /root/drupal . | tar -xf -) was tried here to
-# speed this up -- it doesn't help. The codebase is ~26k small files, and
-# both cp -a and tar -xf still issue one open/write/close per file against
-# the NFS-mounted EFS destination; the bottleneck is write-side per-file
-# metadata ops on EFS, not read-side traversal on the source AMI disk, so
-# batching the read side changes nothing. Measured ~14.5 min either way.
-# Don't re-try this optimization without addressing the write-side cost
-# instead (e.g. EFS Provisioned Throughput, fewer/larger files in the
-# codebase, or a longer CreationPolicy timeout -- see below).
-if [ ! -f /mnt/efs/drupal/index.php ]; then
-  cp -a /root/drupal /mnt/efs/
+# First-boot Drupal copy: AMI ships /root/drupal; copy into EFS only on first boot
+# (~14.5 min; why a tar-pipe doesn't speed it up: see drupal_stack.py).
+# the marker makes the next instance redo a copy that failed part way
+COPY_MARKER=/mnt/efs/drupal-copy-incomplete
+if [ ! -f /mnt/efs/drupal/index.php ] || [ -e $COPY_MARKER ]; then
+  touch $COPY_MARKER
+  cp -a /root/drupal /mnt/efs/ || fail "copying the Drupal codebase to EFS failed"
   mkdir -p /mnt/efs/drupal/sites/default/files
   chown -R www-data:www-data /mnt/efs/drupal
-  # The AMI bakes settings.php as root:www-data 440 (see packer script) so
-  # Drupal's install wizard can't rewrite it out from under settings.local.php.
-  # The chown -R above undoes that -- restore it here.
+  # restore the AMI's root:www-data 440 on settings.php (undone by the chown -R),
+  # so the install wizard can't rewrite it out from under settings.local.php
   chown root:www-data /mnt/efs/drupal/sites/default/settings.php
   chmod 440 /mnt/efs/drupal/sites/default/settings.php
+  rm -f $COPY_MARKER
   echo "Initial Drupal codebase copied to EFS."
 fi
 
@@ -88,21 +96,14 @@ mkdir -p /var/www/app
 rm -rf /var/www/app/drupal
 ln -s /mnt/efs/drupal /var/www/app/drupal
 
-# Config sync directory, outside the docroot. Drupal's installer only treats
-# settings.php as "verified" (and skips its own settings.php-writable check) once
-# $settings['config_sync_directory'] exists on disk -- without it, the installer
-# always reports settings.php as not writable, since 3.1.0 that file is
-# deliberately locked read-only (see comment above). Idempotent, so this runs on
-# every boot rather than only the first-boot block above.
+# Config sync directory, outside the docroot. Drupal's installer only treats the
+# (read-only since 3.1.0) settings.php as verified once it exists; runs every boot.
 mkdir -p /mnt/efs/config/sync
 chown www-data:www-data /mnt/efs/config/sync
 
-# Write the OE Patterns Drupal pattern integration into sites/default/settings.local.php.
-# Drupal's default settings.php (modified by packer) includes settings.local.php
-# if it exists, which lets us populate $databases / $settings via separate
-# assignments (NOT array literals) without tripping up Drupal's
-# SettingsEditor::rewrite during site install. The PDO::MYSQL_ATTR_SSL_CA index
-# is hardcoded to its integer value 1009 for the same reason.
+# Pattern integration in settings.local.php (included by the AMI's settings.php):
+# separate assignments, not array literals, and PDO::MYSQL_ATTR_SSL_CA as 1009, so
+# Drupal's SettingsEditor::rewrite at site install leaves it alone.
 cat <<'SETTINGS_LOCAL_EOF' > /mnt/efs/drupal/sites/default/settings.local.php
 <?php
 
@@ -151,11 +152,8 @@ SETTINGS_LOCAL_EOF
 chown www-data:www-data /mnt/efs/drupal/sites/default/settings.local.php
 chmod 444 /mnt/efs/drupal/sites/default/settings.local.php
 
-# Pattern runtime config (read by settings.local.php, i.e. by PHP running as
-# www-data under Apache mod_php, and by root's connect-to-db). secret.json (DB
-# credentials) and salt.txt (Drupal hash_salt) are secrets: the directory is
-# root:www-data 750 and those two files root:www-data 640, so neither "other"
-# nor www-data (which only needs to read them) can read or change them.
+# Pattern runtime config, read by settings.local.php (www-data) and connect-to-db
+# (root). The secrets secret.json and salt.txt are root:www-data 640 in a 750 dir.
 mkdir -p /opt/oe/patterns/drupal
 chown root:www-data /opt/oe/patterns/drupal
 chmod 750 /opt/oe/patterns/drupal
@@ -175,6 +173,7 @@ aws ssm get-parameter \
     --query Parameter.Value \
 | jq -r . > /opt/oe/patterns/drupal/secret.json
 umask "$OLD_UMASK"
+need_keys /opt/oe/patterns/drupal/secret.json username password
 
 # database
 jq -n --arg host "${DbCluster.Endpoint.Address}" --arg port "${DbCluster.Endpoint.Port}" \
@@ -203,8 +202,7 @@ aws ssm get-parameter \
 | jq -j .hash_salt > /opt/oe/patterns/drupal/salt.txt
 umask "$OLD_UMASK"
 if [ ! -s /opt/oe/patterns/drupal/salt.txt ] || [ "$(cat /opt/oe/patterns/drupal/salt.txt)" = "null" ]; then
-  cfn-signal --exit-code 1 --stack ${AWS::StackName} --resource Asg --region ${AWS::Region}
-  exit 1
+  fail "no hash_salt in ${HashSaltSecretArn}"
 fi
 echo "${Hostname}" > /opt/oe/patterns/drupal/hostname.txt
 

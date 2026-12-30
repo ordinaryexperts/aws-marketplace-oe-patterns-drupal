@@ -142,7 +142,9 @@ def _run_hash_salt_block(tmp_path, secret_string):
     src = open(USER_DATA_SOURCE).read()
     start = src.index('HASH_SALT_SECRET_ARN="${HashSaltSecretArn}"')
     end = src.index("\nfi\n", start) + len("\nfi\n")
-    block = src[start:end]
+    # the block fails the boot through the user data's fail() helper
+    helpers = src[src.index("# fail MSG:"):src.index("\n}\n", src.index("need_keys() {")) + 3]
+    block = helpers + src[start:end]
     workdir = tmp_path / "drupal"
     workdir.mkdir()
     block = (

@@ -127,6 +127,15 @@ class DrupalStack(Stack):
             # margin for the rest of user_data (secrets fetch, cert gen,
             # apache start, cfn-signal) to finish before the ASG times out.
             # +5 min for the Memcached endpoint wait (timeout 300 s).
+            # A tar-pipe (tar -cf - -C /root/drupal . | tar -xf -) in place of
+            # the user data's cp -a was tried -- it doesn't help: both still
+            # issue one open/write/close per file against the NFS-mounted EFS
+            # destination, and those write-side metadata ops are the
+            # bottleneck, not read-side traversal of the AMI disk. Measured
+            # ~14.5 min either way. Don't re-try it without addressing the
+            # write-side cost (e.g. EFS Provisioned Throughput, fewer/larger
+            # files in the codebase) or raising this timeout. (The note lived
+            # in the user data, which is close to EC2's 16 KiB limit.)
             create_and_update_timeout_minutes=30,
             additional_iam_role_policies=[memcached.describe_policy()],
             secret_arns=[db_secret.secret_arn(), hash_salt_secret.secret_arn()],
