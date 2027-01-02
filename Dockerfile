@@ -1,4 +1,4 @@
-FROM ordinaryexperts/aws-marketplace-patterns-devenv:2.8.7
+FROM ordinaryexperts/aws-marketplace-patterns-devenv:2.8.9
 # to use local docker image
 # FROM devenv:latest
 
