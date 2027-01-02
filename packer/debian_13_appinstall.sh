@@ -23,6 +23,12 @@ rm $SCRIPT_PREINSTALL
 #
 
 DRUPAL_VERSION=11.5.1
+# masterminds/html5 (Drupal core's HTML5 parser): drupal/core-recommended
+# $DRUPAL_VERSION pins it to ~2.12.0, which has security advisories (Dec 2026,
+# fixed in 2.13.1+), so new deployments require drupal/core plus this version
+# instead, with the rest of core-recommended's pins applied below. Switch back
+# to drupal/core-recommended once a Drupal release pins html5 >= 2.13.1.
+HTML5_VERSION=^2.15.1
 # Debian 13's PHP (8.4); Drupal 11.2+ supports PHP 8.3, 8.4 and 8.5
 PHP_VERSION=8.4
 
@@ -89,10 +95,11 @@ cat <<COMPOSERJSON > composer.json
         "composer/installers": "^2.3",
         "drupal/core-composer-scaffold": "^11.0",
         "drupal/core-project-message": "^11.0",
-        "drupal/core-recommended": "$DRUPAL_VERSION",
+        "drupal/core": "$DRUPAL_VERSION",
         "drupal/core-vendor-hardening": "^11.0",
         "drupal/memcache": "^2.7",
-        "drush/drush": "^13.5"
+        "drush/drush": "^13.5",
+        "masterminds/html5": "$HTML5_VERSION"
     },
     "minimum-stability": "stable",
     "prefer-stable": true,
@@ -133,7 +140,22 @@ COMPOSERJSON
 # process-timeout 0 (above): on an instance the codebase lives on EFS, where
 # extracting drupal/core (~10k files) takes ~7 minutes, past Composer's default
 # 300 s process timeout; the timed-out update leaves core/ deleted.
-composer install --no-interaction --no-progress --prefer-dist
+#
+# Resolve with drupal/core-recommended $DRUPAL_VERSION's version pins (patch-level
+# ranges for core's dependencies) as temporary constraints (--with: they are not
+# written to composer.json), except masterminds/html5, so the installed versions
+# match what core-recommended would install apart from html5. Composer refuses
+# packages with known security advisories, and `composer audit` below fails the
+# build if any installed package has one.
+CORE_RECOMMENDED_PINS=$(composer show --all --format=json drupal/core-recommended "$DRUPAL_VERSION" \
+    | php -r '$p = json_decode(stream_get_contents(STDIN), true)["requires"];
+        foreach ($p as $name => $version) {
+            if ($name !== "drupal/core" && $name !== "masterminds/html5") { echo "--with=$name:$version\n"; }
+        }')
+test "$(echo "$CORE_RECOMMENDED_PINS" | wc -l)" -ge 30
+# shellcheck disable=SC2086 # one --with=name:constraint argument per line
+composer update --no-interaction --no-progress --prefer-dist $CORE_RECOMMENDED_PINS
+composer audit --locked --no-interaction
 
 # settings.php is the vanilla scaffolded default + an explicit include of
 # sites/default/settings.local.php (the default ships that include commented
