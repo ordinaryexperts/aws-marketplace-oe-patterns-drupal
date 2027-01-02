@@ -27,11 +27,15 @@ username: "admin"
 recommended_instance_type: "m5.xlarge"
 
 usage_instructions: >-
-  Run the stack, providing valid parameters. When the stack creation completes,
-  go to the outputs of the stack and open the URL in your browser. To access
-  the application servers, find the EC2 instance in the AWS console and
-  Connect using the Session Manager option. For more detailed instructions,
-  see the GitHub project.
+  Run the stack, providing valid parameters. The stack installs Drupal for you;
+  no install wizard is offered. When the stack creation completes, go to the
+  outputs of the stack, open the DnsSiteUrlOutput URL with /user/login added
+  and log in as the Drupal administrator: the username and password are in the
+  your-stack-name/drupaladmin/secret secret in AWS Secrets Manager (open the
+  secret and choose Retrieve secret value). Then set your own email address
+  under My account > Edit. To access the application servers, find the EC2
+  instance in the AWS console and Connect using the Session Manager option.
+  For more detailed instructions, see the GitHub project.
 
 # CloudFormation delivery option details
 delivery_option:
@@ -40,7 +44,7 @@ delivery_option:
   long_description: |
     Drupal on AWS by FOSSonCloud deploys a production-ready Drupal 11 site using AWS best practices.
 
-    Drupal 11 is baked into the custom AMI. On first boot, the codebase is copied to EFS and Apache serves from /var/www/app/drupal (a symlink into EFS). The Drupal install wizard runs once; database credentials are pre-configured. Customer code changes happen via the Drupal admin UI or via SSM Session Manager onto an instance.
+    Drupal 11 is baked into the custom AMI. On first boot, the codebase is copied to EFS and Apache serves from /var/www/app/drupal (a symlink into EFS), and the instance installs Drupal (Standard profile) before the site goes live, with an administrator account whose generated password is stored in AWS Secrets Manager. The public install wizard is never offered, so nobody else can claim a new site. Customer code changes happen via the Drupal admin UI or via SSM Session Manager onto an instance.
 
     WHAT'S DEPLOYED
 
@@ -52,7 +56,7 @@ delivery_option:
     - EFS for the Drupal codebase + sites/default/files (shared across instances)
     - Route53 DNS record
     - CloudWatch Logs integration
-    - AWS Secrets Manager for database credentials
+    - AWS Secrets Manager for the database credentials, Drupal's hash_salt and the Drupal administrator password
     - IAM roles with least-privilege permissions
 
     REQUIREMENTS

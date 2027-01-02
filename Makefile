@@ -18,7 +18,7 @@ test-unit: build
 
 # Integration testing targets
 test-integration: build
-	docker compose run -w /code/test/integration --rm devenv bash -c "pip install -q -r requirements.txt --break-system-packages && pytest test_health.py -v"
+	docker compose run -w /code/test/integration --rm devenv bash -c "pip install -q -r requirements.txt --break-system-packages && pytest test_health.py test_admin.py -v"
 
 test-integration-all: build
 	docker compose run -w /code/test/integration --rm devenv bash -c "pip install -q -r requirements.txt --break-system-packages && pytest -v"

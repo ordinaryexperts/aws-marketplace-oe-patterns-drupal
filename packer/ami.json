@@ -34,6 +34,11 @@
   ],
   "provisioners": [
     {
+      "type": "file",
+      "source": "./packer/install-drupal.py",
+      "destination": "/tmp/install-drupal.py"
+    },
+    {
       "type": "shell",
       "execute_command": "{{.Vars}} sudo -S -E bash '{{.Path}}'",
       "script": "./packer/debian_13_appinstall.sh"
