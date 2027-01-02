@@ -6,7 +6,7 @@
 set -eux
 
 # aws-marketplace-utilities release with the shared pre/postinstall scripts
-SCRIPT_VERSION=1.14.0
+SCRIPT_VERSION=1.15.0
 SCRIPT_PREINSTALL=debian_13_preinstall.sh
 SCRIPT_POSTINSTALL=debian_13_postinstall.sh
 
@@ -235,6 +235,14 @@ a2ensite drupal
 
 # apache2 will be enabled / started on boot via user_data
 systemctl disable apache2
+
+# First-boot install (drush site:install with the admin credentials from the
+# stack's Drupal admin secret), run by the user data before Apache starts so
+# the public install wizard (/core/install.php) is never offered. Uploaded by
+# the file provisioner in packer/ami.json.
+install -o root -g root -m 700 /tmp/install-drupal.py /root/install-drupal.py
+rm /tmp/install-drupal.py
+python3 -c 'import ast; ast.parse(open("/root/install-drupal.py").read())'
 
 # install RDS SSL CA bundle for Aurora MySQL TLS connections
 mkdir -p /opt/aws/rds

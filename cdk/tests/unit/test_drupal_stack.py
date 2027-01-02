@@ -65,9 +65,9 @@ def test_asg_creation_policy_covers_efs_copy_and_memcached_wait():
     assert asg["CreationPolicy"]["ResourceSignal"]["Timeout"] == "PT30M"
 
 
-def test_ami_parameter_is_versioned_for_3_3_0():
+def test_ami_parameter_is_versioned_for_3_4_0():
     params = synth().to_json()["Parameters"]
-    assert "AsgAmiIdv330" in params
+    assert "AsgAmiIdv340" in params
     assert "AsgAmiIdv320" not in params
 
 
@@ -180,3 +180,81 @@ def test_hash_salt_block_fails_the_boot_when_the_key_is_missing(tmp_path):
     assert signal is not None and "--exit-code 1" in signal
     assert result.returncode == 1
     assert "BLOCK_DONE" not in result.stdout
+
+
+# (file, log group) pairs the CloudWatch agent ships, as listed literally up to 3.4.0
+EXPECTED_CW_LOGS = [
+    ("/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log", "SYS"),
+    ("/var/log/dpkg.log", "SYS"),
+    ("/var/log/apt/history.log", "SYS"),
+    ("/var/log/cloud-init.log", "SYS"),
+    ("/var/log/cloud-init-output.log", "SYS"),
+    ("/var/log/auth.log", "SYS"),
+    ("/var/log/syslog", "SYS"),
+    ("/var/log/amazon/ssm/amazon-ssm-agent.log", "SYS"),
+    ("/var/log/amazon/ssm/errors.log", "SYS"),
+    ("/var/log/apache2/access.log", "APP"),
+    ("/var/log/apache2/error.log", "SYS"),
+    ("/var/log/apache2/access-ssl.log", "APP"),
+    ("/var/log/apache2/error-ssl.log", "SYS"),
+]
+
+
+def test_cloudwatch_log_list_references_each_log_group_once():
+    src = open(USER_DATA_SOURCE).read()
+    assert src.count("${AsgSystemLogGroup}") == 1
+    assert src.count("${AsgAppLogGroup}") == 1
+
+
+def test_cloudwatch_agent_config_lists_every_log_file(tmp_path):
+    src = open(USER_DATA_SOURCE).read()
+    block = src[src.index('SYS_LOG_GROUP="${AsgSystemLogGroup}"'):src.index("\nEOF\n") + len("\nEOF\n")]
+    config = tmp_path / "agent.json"
+    block = (
+        block.replace("${AsgSystemLogGroup}", "SYS")
+        .replace("${AsgAppLogGroup}", "APP")
+        .replace("/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json", str(config))
+        .replace("${!", "${")
+    )
+    result = subprocess.run(["bash", "-c", block], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    parsed = json.loads(config.read_text())
+    entries = parsed["logs"]["logs_collected"]["files"]["collect_list"]
+    assert [(e["file_path"], e["log_group_name"]) for e in entries] == EXPECTED_CW_LOGS
+    for e in entries:
+        assert e["log_stream_name"] == "{instance_id}-" + e["file_path"]
+        assert e["timezone"] == "UTC"
+    assert parsed["metrics"]["append_dimensions"]["ImageId"] == "${aws:ImageId}"
+
+
+def test_user_data_fits_ec2_limit_for_the_longest_stack_name():
+    # EC2 rejects user data over 16 KiB. Render it with CloudFormation's
+    # maximum stack name (128 characters) and long values elsewhere.
+    import re
+
+    body, _ = json.loads(_launch_template_user_data(synth()))["Fn::Base64"]["Fn::Sub"]
+    name = "x" * 128
+    arn = "arn:aws:secretsmanager:ap-southeast-3:123456789012:secret:" + name + "/drupaladmin/secret-abcdef"
+    values = {
+        "AWS::StackName": name,
+        "AWS::Region": "ap-southeast-3",
+        "AsgSystemLogGroup": name + "-AsgSystemLogGroup-ABCDEFGHIJKL",
+        "AsgAppLogGroup": name + "-AsgAppLogGroup-ABCDEFGHIJKL",
+        "DbSecretArn": arn,
+        "HashSaltSecretArn": arn,
+        "DrupalAdminSecretArn": arn,
+        "AdminEmail": "admin@" + "z" * 60 + ".example.com",
+        "Hostname": "h" * 63 + "." + "z" * 60 + ".example.com",
+        "AppEfs": "fs-0123456789abcdef0",
+        "DbCluster.Endpoint.Address": "x" * 63 + ".cluster-abcdefghijkl.ap-southeast-3.rds.amazonaws.com",
+        "DbCluster.Endpoint.Port": "3306",
+        "ElastiCacheCluster": "x" * 40,
+        "AsgReprovisionString": "x" * 64,
+    }
+
+    def sub(m):
+        key = m.group(1)
+        return "${" + key[1:] + "}" if key.startswith("!") else values[key]
+
+    rendered = re.sub(r"\$\{([^}]+)\}", sub, body)
+    assert len(rendered.encode()) <= 16384, len(rendered.encode())
