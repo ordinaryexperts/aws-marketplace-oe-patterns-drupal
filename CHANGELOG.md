@@ -1,3 +1,9 @@
+# Unreleased
+
+* Upgrade oe-patterns-cdk-common 4.11.0 -> 4.12.0 (no change to this pattern's template)
+* aws-marketplace-utilities provisioning scripts 1.15.0 -> 1.16.1: the AMI no longer contains qemu (`qemu-utils` and the `cloud-image-utils` / `cloud-utils` / `cloud-initramfs-growroot` packages that pulled it in). Root volume growth still works through cloud-init.
+* `make update-common` fetches common.mk from aws-marketplace-utilities 1.16.1
+
 # 3.4.0
 
 - **Security:** a new stack no longer serves Drupal's public install wizard (`/core/install.php`). Before, whoever opened the site first could configure it and create the administrator account (user 1) and so take over the site. The instance now installs Drupal at first boot, before Apache starts, with `drush site:install` (Standard profile):
