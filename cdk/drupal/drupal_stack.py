@@ -34,9 +34,7 @@ else:
         template_version = "CICD"
 
 # Updated each release in Phase 3 (dev AMI) and Phase 6 prereqs (prod AMI).
-# Test AMI: the 3.3.0 dev AMI plus /root/install-drupal.py (a full 3.4.0 build is
-# blocked until Drupal core-recommended allows masterminds/html5 >= 2.13.1).
-AMI_ID = "ami-090663224fbca4657"  # ordinary-experts-patterns-drupal-3.4.0-admin-dev (dev AMI)
+AMI_ID = "ami-0f53f03ce02a86d06"  # ordinary-experts-patterns-drupal-3.4.0-20270102-0259 (dev AMI)
 NEXT_RELEASE_PREFIX = "v340"
 
 
