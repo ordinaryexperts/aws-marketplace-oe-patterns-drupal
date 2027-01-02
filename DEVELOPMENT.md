@@ -44,7 +44,7 @@ The full workflow lives in [`aws-marketplace-utilities/UPGRADE.md`](https://gith
 
 ## Files updated each release
 
-1. `packer/debian_13_appinstall.sh` — `DRUPAL_VERSION` (and `SCRIPT_VERSION` on devenv major bumps)
+1. `packer/debian_13_appinstall.sh` — `DRUPAL_VERSION` (and `SCRIPT_VERSION` on devenv major bumps). Since 3.4.0 the baked `composer.json` requires `drupal/core` + `masterminds/html5` (`HTML5_VERSION`) instead of `drupal/core-recommended`, whose pins are applied at build time; check whether the new release's core-recommended pins html5 >= 2.13.1 and switch back if it does (see CLAUDE.md).
 2. `cdk/drupal/drupal_stack.py` — `AMI_ID` constant + comment
 3. `Makefile` `deploy` target — only if you change the AMI parameter name (e.g. `AsgAmiIdv300` → `AsgAmiIdv310` for next release)
 4. `cdk/setup.py` — when bumping `aws-cdk-lib` or `oe-patterns-cdk-common`

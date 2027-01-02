@@ -1,6 +1,27 @@
 #!/bin/bash
 
-# CloudWatch agent
+# CloudWatch agent. The log group names contain the stack name, so each is
+# referenced once: EC2 limits user data to 16 KiB. S: system log group, A: app.
+SYS_LOG_GROUP="${AsgSystemLogGroup}"
+APP_LOG_GROUP="${AsgAppLogGroup}"
+CW_LOGS=$(for f in \
+  S:/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log \
+  S:/var/log/dpkg.log \
+  S:/var/log/apt/history.log \
+  S:/var/log/cloud-init.log \
+  S:/var/log/cloud-init-output.log \
+  S:/var/log/auth.log \
+  S:/var/log/syslog \
+  S:/var/log/amazon/ssm/amazon-ssm-agent.log \
+  S:/var/log/amazon/ssm/errors.log \
+  A:/var/log/apache2/access.log \
+  S:/var/log/apache2/error.log \
+  A:/var/log/apache2/access-ssl.log \
+  S:/var/log/apache2/error-ssl.log; do
+  group=$SYS_LOG_GROUP; case $f in A:*) group=$APP_LOG_GROUP;; esac
+  jq -n --arg p "$(echo "$f" | cut -d: -f2-)" --arg g "$group" \
+    '{file_path: $p, log_group_name: $g, log_stream_name: ("{instance_id}-" + $p), timezone: "UTC"}'
+done | jq -s .)
 cat <<EOF > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
 {
   "agent": {
@@ -31,21 +52,7 @@ cat <<EOF > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
   "logs": {
     "logs_collected": {
       "files": {
-        "collect_list": [
-          { "file_path": "/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log", "timezone": "UTC" },
-          { "file_path": "/var/log/dpkg.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/dpkg.log", "timezone": "UTC" },
-          { "file_path": "/var/log/apt/history.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/apt/history.log", "timezone": "UTC" },
-          { "file_path": "/var/log/cloud-init.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/cloud-init.log", "timezone": "UTC" },
-          { "file_path": "/var/log/cloud-init-output.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/cloud-init-output.log", "timezone": "UTC" },
-          { "file_path": "/var/log/auth.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/auth.log", "timezone": "UTC" },
-          { "file_path": "/var/log/syslog", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/syslog", "timezone": "UTC" },
-          { "file_path": "/var/log/amazon/ssm/amazon-ssm-agent.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/amazon/ssm/amazon-ssm-agent.log", "timezone": "UTC" },
-          { "file_path": "/var/log/amazon/ssm/errors.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/amazon/ssm/errors.log", "timezone": "UTC" },
-          { "file_path": "/var/log/apache2/access.log", "log_group_name": "${AsgAppLogGroup}", "log_stream_name": "{instance_id}-/var/log/apache2/access.log", "timezone": "UTC" },
-          { "file_path": "/var/log/apache2/error.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/apache2/error.log", "timezone": "UTC" },
-          { "file_path": "/var/log/apache2/access-ssl.log", "log_group_name": "${AsgAppLogGroup}", "log_stream_name": "{instance_id}-/var/log/apache2/access-ssl.log", "timezone": "UTC" },
-          { "file_path": "/var/log/apache2/error-ssl.log", "log_group_name": "${AsgSystemLogGroup}", "log_stream_name": "{instance_id}-/var/log/apache2/error-ssl.log", "timezone": "UTC" }
-        ]
+        "collect_list": $CW_LOGS
       }
     },
     "log_stream_name": "{instance_id}"
@@ -187,12 +194,25 @@ jq -n --arg host "${DbCluster.Endpoint.Address}" --arg port "${DbCluster.Endpoin
 jq -n --arg host "$MEMCACHED_HOST" --arg port "$MEMCACHED_PORT" \
    '{host: $host, port: $port}' > /opt/oe/patterns/drupal/elasticache.json
 
-# salt + hostname (resolved at synth time, written directly)
+# hash_salt: a random value generated once per stack in Secrets Manager, so
+# every instance (and every replacement) uses the same salt. Without it Drupal
+# cannot start, so fail the boot rather than serve a broken site.
+HASH_SALT_SECRET_ARN="${HashSaltSecretArn}"
+HASH_SALT_SECRET_NAME=$(aws secretsmanager list-secrets --query "SecretList[?ARN=='$HASH_SALT_SECRET_ARN'].Name" --output text)
 OLD_UMASK=$(umask)
 umask 077
 install -m 0640 -o root -g www-data /dev/null /opt/oe/patterns/drupal/salt.txt
-echo "${DrupalSalt}" > /opt/oe/patterns/drupal/salt.txt
+aws ssm get-parameter \
+    --name "/aws/reference/secretsmanager/$HASH_SALT_SECRET_NAME" \
+    --with-decryption \
+    --query Parameter.Value \
+    --output text \
+| jq -j .hash_salt > /opt/oe/patterns/drupal/salt.txt
 umask "$OLD_UMASK"
+if [ ! -s /opt/oe/patterns/drupal/salt.txt ] || [ "$(cat /opt/oe/patterns/drupal/salt.txt)" = "null" ]; then
+  cfn-signal --exit-code 1 --stack ${AWS::StackName} --resource Asg --region ${AWS::Region}
+  exit 1
+fi
 echo "${Hostname}" > /opt/oe/patterns/drupal/hostname.txt
 
 # db connect helper
@@ -225,6 +245,10 @@ openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
   -keyout /etc/ssl/private/apache-selfsigned.key \
   -out /etc/ssl/certs/apache-selfsigned.crt \
   -subj '/CN=localhost'
-systemctl enable apache2 && systemctl start apache2
+
+# Install Drupal (admin from the Drupal admin secret; a no-op unless the
+# database is empty) before Apache starts, so the install wizard is never public.
+/root/install-drupal.py ${AWS::Region} "${DrupalAdminSecretArn}" "https://${Hostname}" "${AdminEmail}" \
+  && systemctl enable apache2 && systemctl start apache2
 
 cfn-signal --exit-code $? --stack ${AWS::StackName} --resource Asg --region ${AWS::Region}

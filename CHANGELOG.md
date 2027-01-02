@@ -1,4 +1,37 @@
-# Unreleased
+# 3.4.0
+
+- **Security:** a new stack no longer serves Drupal's public install wizard (`/core/install.php`). Before, whoever opened the site first could configure it and create the administrator account (user 1) and so take over the site. The instance now installs Drupal at first boot, before Apache starts, with `drush site:install` (Standard profile):
+  - Administrator: the `username` (`admin`) and `password` keys of a new Secrets Manager secret the stack creates, `<stack name>/drupaladmin/secret`, with a generated 32-character password. You can pass your own secret instead with the new optional `DrupalAdminArn` parameter (a JSON secret with a `password` key and, optionally, `username`). Log in at `https://<DnsHostname>/user/login`; see "First Login" in the README. The `FirstUseInstructions` output now explains the login instead of pointing to the wizard.
+  - Site name "Drupal". The administrator's email and the site email are the `NotificationEmail` parameter, or `admin@<DnsRoute53HostedZoneName>` if it is empty. Change them under My account > Edit and Configuration > Basic site settings. No email is sent.
+  - The install script is baked into the AMI (`/root/install-drupal.py`). drush reads the password from a private temporary file, never from the command line, and the script never logs the password or drush's one-time login links.
+  - It only installs when the `drupal` database has no tables. A site that is already installed (with this script, the install wizard or a restored snapshot) is left alone: replacing instances, updating the stack or bumping `AsgReprovisionString` never reinstalls Drupal or changes a user or password. A database with tables from an install that never finished is not installed over either (`drush site:install` would drop every table); the instance logs a message and serves the site as before. Instances that start together take a lock on EFS, so only one installs.
+  - If Drupal can't be installed (for example the database isn't reachable within 5 minutes), Apache isn't started and the instance signals failure, instead of serving the wizard.
+  - The instance role can read the new secret (`secretsmanager:GetSecretValue`). Deleting the stack deletes the secret, like the database and `hash_salt` secrets.
+- **Security:** new deployments get `masterminds/html5` 2.15.1, the HTML5 parser Drupal core uses, instead of 2.12.0. Advisories published on 2026-12-28 affect html5 up to 2.13.0 (one high: quadratic CPU on deeply nested markup; several medium, including inert `<script>` tags turned into active ones and sanitizer bypasses through DOM round-trips; fixed in 2.13.1). `drupal/core-recommended` 11.5.1 pins html5 to `~2.12.0`, so the baked `composer.json` now requires `drupal/core` 11.5.1 and `masterminds/html5` `^2.15.1` instead of `drupal/core-recommended`. Every other package is at the version core-recommended 11.5.1 installs. `ralouphie/getallheaders`, which only core-recommended required, is no longer installed. Drupal core is still 11.5.1.
+- **Security:** new deployments get `egulias/email-validator` 4.0.7 (3.3.0 shipped 4.0.5). Two high-severity advisories from 2026-12-28 affect it up to 4.0.5 (SMTP command injection through an unfolded CRLF in a quoted local part; quadratic CPU use validating long Unicode domain labels); fixed in 4.0.6. The update command below covers existing sites.
+  - **Existing stacks:** the Drupal codebase lives on EFS and is your Composer project, so the new AMI doesn't update it. Update html5 and email-validator yourself, as `www-data` in `/var/www/app/drupal` on an instance (Session Manager); take a backup first:
+    ```bash
+    cd /var/www/app/drupal
+    COMPOSER="sudo -u www-data env COMPOSER_HOME=/tmp/composer-www COMPOSER_PROCESS_TIMEOUT=0 composer"
+    CORE_VERSION=$(sudo -u www-data ./vendor/bin/drush status --field=drupal-version)
+    $COMPOSER remove --no-update drupal/core-recommended
+    $COMPOSER require --no-update "drupal/core:$CORE_VERSION" "masterminds/html5:^2.15.1"
+    $COMPOSER update drupal/core-recommended drupal/core masterminds/html5 egulias/email-validator
+    $COMPOSER audit
+    sudo -u www-data ./vendor/bin/drush updatedb -y
+    sudo -u www-data ./vendor/bin/drush cache:rebuild
+    ```
+    This keeps your core version and every other package, removes the `drupal/core-recommended` metapackage and updates only html5 and email-validator; `composer audit` should then report no advisories. Afterwards, update core with `composer require "drupal/core:<version>" --update-with-all-dependencies`. See "Drupal core and masterminds/html5" in UPGRADE.md, including how to switch back to `drupal/core-recommended` once a Drupal release pins a fixed html5.
+- Drupal's `hash_salt` is now a random 64-character value generated once per stack and stored in Secrets Manager (`<stack name>/hashsalt/secret`, or your own secret via the new optional `HashSaltArn` parameter: a JSON secret with a `hash_salt` key). Up to 3.3.0 it was derived from the stack ID, which anyone who knows the stack ARN could reproduce. The salt signs one-time login links, password-reset links and form tokens, so the stack update that introduces it invalidates any one-time login or password-reset links sent before the update, and a form left open in a browser during the update has to be reloaded before it can be submitted. Users who are logged in stay logged in. The salt then stays the same across instance replacements and later updates.
+- Integration test `test_https_accessible` now checks `/user/login` (200, Drupal markup) instead of the front page, which is `/admin/welcome` (403 for anonymous users) on a fresh Drupal 11.5 install. Test-only change.
+- aws-marketplace-utilities provisioning scripts 1.14.0 -> 1.15.0.
+- devenv image 2.8.7 -> 2.8.9 (build and publish tooling only; no change to the deployed stack).
+- New integration tests: `/core/install.php` offers no install form and says Drupal is already installed; the administrator can log in with the secret's password (checked on an instance over Session Manager, without printing the secret); the administrator is the only user account. Test-only change.
+- Rebuilt AMI with the install script (`/root/install-drupal.py`).
+- The user data now references each CloudWatch log group name (which contains the stack name) once and builds the agent's log list in a loop, instead of repeating the names for every log file. It shrinks by about 1.5 KB and stays under EC2's 16 KiB user data limit for stack names up to CloudFormation's 128-character maximum; before, stack names longer than about 50 characters could push it over the limit and fail the launch template with `InvalidUserData.Malformed`. The agent ships the same files to the same log groups.
+- Versioned AMI parameter bumped `AsgAmiIdv330` -> `AsgAmiIdv340`.
+
+Upgrading from 3.3.0: the stack update creates the `<stack name>/drupaladmin/secret` secret and replaces the instances. Content, users and settings are kept: they live in the database and on EFS. On a site that is already installed nothing else changes: Drupal is not installed again, no user or password changes, and the new secret's credentials do not work on that site (keep logging in as before). If your stack's Drupal was never installed (the install wizard was never started), the update installs it with the new secret's credentials and the wizard is no longer offered; log in at `https://<DnsHostname>/user/login` as described under "First Login" in the README. If the wizard was started but not finished, the update leaves the database alone; finish the wizard, or empty the `drupal` database and replace the instances (change `AsgReprovisionString`) to have the instance install Drupal.
 
 # 3.3.0
 
