@@ -3,6 +3,8 @@ Health and basic connectivity tests for Drupal.
 Run after `make deploy` to verify the dev stack is reachable and responding.
 """
 
+import re
+
 import pytest
 import requests
 
@@ -44,3 +46,15 @@ class TestDrupalHealth:
         expected_major = config["application"]["expected_version_major"]
         assert f"Drupal {expected_major}" in gen, \
             f"Expected 'Drupal {expected_major}' in X-Generator, got: {gen}"
+
+    def test_install_wizard_is_not_offered(self, base_url):
+        """The stack installs Drupal at first boot, so /core/install.php must
+        only say Drupal is already installed: no language, profile, database
+        or site/admin account form."""
+        url = f"{base_url}/core/install.php"
+        response = requests.get(url, timeout=30, allow_redirects=True)
+        forms = re.findall(r'<form[^>]*id="([^"]*)"', response.text)
+        assert not [f for f in forms if f.startswith("install-")], \
+            f"{url} offers an install form: {forms}"
+        assert "already installed" in response.text.lower(), \
+            f"{url} does not say Drupal is already installed (status {response.status_code})"

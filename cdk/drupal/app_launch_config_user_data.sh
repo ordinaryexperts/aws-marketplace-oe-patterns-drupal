@@ -238,6 +238,10 @@ openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
   -keyout /etc/ssl/private/apache-selfsigned.key \
   -out /etc/ssl/certs/apache-selfsigned.crt \
   -subj '/CN=localhost'
-systemctl enable apache2 && systemctl start apache2
+
+# Install Drupal (admin from the Drupal admin secret; a no-op unless the
+# database is empty) before Apache starts, so the install wizard is never public.
+/root/install-drupal.py ${AWS::Region} "${DrupalAdminSecretArn}" "https://${Hostname}" "${AdminEmail}" \
+  && systemctl enable apache2 && systemctl start apache2
 
 cfn-signal --exit-code $? --stack ${AWS::StackName} --resource Asg --region ${AWS::Region}

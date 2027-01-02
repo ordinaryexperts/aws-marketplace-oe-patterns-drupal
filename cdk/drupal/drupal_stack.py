@@ -9,7 +9,8 @@ from aws_cdk import (
     CfnOutput,
     CfnParameter,
     Fn,
-    Stack
+    Stack,
+    Token
 )
 from constructs import Construct
 
@@ -84,6 +85,13 @@ class DrupalStack(Stack):
             secret_string_template="{}",
         )
 
+        # Drupal administrator (user 1). The instance installs Drupal at first
+        # boot with these credentials (packer/install-drupal.py), so the public
+        # install wizard is never offered. Secret <stack>/drupaladmin/secret:
+        # {"username": "admin", "password": <generated>}, or your own secret
+        # via the DrupalAdminArn parameter.
+        admin_secret = Secret(self, "DrupalAdmin", username="admin")
+
         # Memcached: always provisioned. Default 2 nodes because cdk-common's
         # ElasticacheMemcached hard-codes az_mode="cross-az" which AWS rejects
         # with num_cache_nodes=1.
@@ -129,11 +137,19 @@ class DrupalStack(Stack):
             # +5 min for the Memcached endpoint wait (timeout 300 s).
             create_and_update_timeout_minutes=30,
             additional_iam_role_policies=[memcached.describe_policy()],
-            secret_arns=[db_secret.secret_arn(), hash_salt_secret.secret_arn()],
+            secret_arns=[db_secret.secret_arn(), hash_salt_secret.secret_arn(), admin_secret.secret_arn()],
             use_graviton=False,
             user_data_contents=app_launch_config_user_data,
             user_data_variables={
+                # The admin's email: the notification email if given, else
+                # admin@<hosted zone> (change it in Drupal after logging in).
+                "AdminEmail": Token.as_string(Fn.condition_if(
+                    notification_email_exists_condition.logical_id,
+                    notification_email_param.value_as_string,
+                    Fn.join("", ["admin@", dns.route_53_hosted_zone_name_param.value_as_string])
+                )),
                 "DbSecretArn": db_secret.secret_arn(),
+                "DrupalAdminSecretArn": admin_secret.secret_arn(),
                 "HashSaltSecretArn": hash_salt_secret.secret_arn(),
                 "Hostname": dns.hostname(),
             },
@@ -191,11 +207,15 @@ class DrupalStack(Stack):
         CfnOutput(
             self,
             "FirstUseInstructions",
-            description="Instructions for completing the Drupal install",
+            description="Instructions for getting started",
             value=(
-                "Open the site URL and walk through the Drupal install wizard "
-                "(Standard profile recommended). Database credentials are "
-                "pre-populated in /opt/oe/patterns/drupal/. To enable Memcached "
+                "Drupal is installed for you. Log in at the DnsSiteUrlOutput "
+                "link + /user/login with the username and password in the "
+                "Drupal admin secret in Secrets Manager (DrupalAdminArn "
+                "parameter, or <stack name>/drupaladmin/secret), then set your "
+                "own email address and password under My account > Edit and "
+                "the site name and email under Configuration > Basic site "
+                "settings. To enable Memcached "
                 "as the cache backend after install, SSM-session into the EC2 "
                 "instance and run: cd /var/www/app/drupal && sudo -u www-data "
                 "./vendor/bin/drush en memcache -y, then add "
@@ -218,6 +238,7 @@ class DrupalStack(Stack):
         parameter_groups += dns.metadata_parameter_group()
         parameter_groups += db_secret.metadata_parameter_group()
         parameter_groups += hash_salt_secret.metadata_parameter_group()
+        parameter_groups += admin_secret.metadata_parameter_group()
         parameter_groups += db.metadata_parameter_group()
         parameter_groups += memcached.metadata_parameter_group()
         parameter_groups += asg.metadata_parameter_group()
@@ -234,6 +255,7 @@ class DrupalStack(Stack):
                     **dns.metadata_parameter_labels(),
                     **db_secret.metadata_parameter_labels(),
                     **hash_salt_secret.metadata_parameter_labels(),
+                    **admin_secret.metadata_parameter_labels(),
                     **db.metadata_parameter_labels(),
                     **memcached.metadata_parameter_labels(),
                     **asg.metadata_parameter_labels(),
